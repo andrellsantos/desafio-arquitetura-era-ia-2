@@ -82,6 +82,8 @@ def ask(body: AskRequest,
         employee = None
         if personal:
             employee = hr.get_employee(tenant_id, x_employee_id)
+        else:
+            epoch = cache.current_epoch(tenant_id)
         with telemetry.tracer.start_as_current_span("retrieval.search"):
             chunks = retrieval.search(tenant_id, embedding)
         messages = build_messages(tenant_id, question, chunks, employee)
@@ -104,8 +106,8 @@ def ask(body: AskRequest,
         response = {"answer": answer, "sources": sources}
 
         if not personal:
-            cache.put_exact(tenant_id, question, response)
-            cache.put_semantic(tenant_id, question, embedding, response)
+            cache.put_exact(tenant_id, question, response, epoch)
+            cache.put_semantic(tenant_id, question, embedding, response, epoch)
 
         span.set_attribute("app.origin", "model")
         span.set_attribute("app.total_tokens", usage.get("total_tokens", 0))

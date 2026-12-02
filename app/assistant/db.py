@@ -45,6 +45,12 @@ CREATE TABLE IF NOT EXISTS semantic_cache (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Época do cache de cada empresa: sobe a cada invalidação; resposta montada antes dela não é gravada.
+CREATE TABLE IF NOT EXISTS cache_epoch (
+    tenant_id TEXT PRIMARY KEY,
+    epoch     BIGINT NOT NULL DEFAULT 0
+);
+
 -- Volume criado antes da coluna: CREATE TABLE IF NOT EXISTS não a acrescenta. Linhas antigas ficam
 -- com tenant_id nulo e nenhuma consulta por empresa as encontra.
 ALTER TABLE answer_cache ADD COLUMN IF NOT EXISTS tenant_id TEXT;

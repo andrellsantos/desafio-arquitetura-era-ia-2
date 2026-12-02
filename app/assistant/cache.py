@@ -23,12 +23,23 @@ def get_exact(tenant_id: str, question: str) -> dict | None:
     return row[0] if row else None
 
 
-def put_exact(tenant_id: str, question: str, response: dict) -> None:
+def current_epoch(tenant_id: str) -> int:
+    """Lida antes do retrieval e devolvida aos put_*: se a base da empresa mudar no meio, nada é gravado."""
+    with db.connect() as conn:
+        conn.execute("INSERT INTO cache_epoch (tenant_id) VALUES (%s) ON CONFLICT DO NOTHING", (tenant_id,))
+        return conn.execute("SELECT epoch FROM cache_epoch WHERE tenant_id = %s", (tenant_id,)).fetchone()[0]
+
+
+# FOR SHARE espera uma invalidação em curso terminar e então compara com a época nova.
+SAME_EPOCH = "WHERE (SELECT epoch FROM cache_epoch WHERE tenant_id = %s FOR SHARE) = %s"
+
+
+def put_exact(tenant_id: str, question: str, response: dict, epoch: int) -> None:
     with db.connect() as conn:
         conn.execute(
-            "INSERT INTO answer_cache (cache_key, tenant_id, question, response) VALUES (%s, %s, %s, %s) "
-            "ON CONFLICT (cache_key) DO UPDATE SET response = EXCLUDED.response, created_at = NOW()",
-            (exact_key(tenant_id, question), tenant_id, question, Jsonb(response)),
+            "INSERT INTO answer_cache (cache_key, tenant_id, question, response) SELECT %s, %s, %s, %s "
+            f"{SAME_EPOCH} ON CONFLICT (cache_key) DO UPDATE SET response = EXCLUDED.response, created_at = NOW()",
+            (exact_key(tenant_id, question), tenant_id, question, Jsonb(response), tenant_id, epoch),
         )
 
 
@@ -44,15 +55,18 @@ def get_semantic(tenant_id: str, embedding: list[float]) -> tuple[dict, float] |
     return None
 
 
-def put_semantic(tenant_id: str, question: str, embedding: list[float], response: dict) -> None:
+def put_semantic(tenant_id: str, question: str, embedding: list[float], response: dict, epoch: int) -> None:
     with db.connect() as conn:
         conn.execute("INSERT INTO semantic_cache (tenant_id, question, embedding, response) "
-                     "VALUES (%s, %s, %s::vector, %s)",
-                     (tenant_id, question, db.vector_literal(embedding), Jsonb(response)))
+                     f"SELECT %s, %s, %s::vector, %s {SAME_EPOCH}",
+                     (tenant_id, question, db.vector_literal(embedding), Jsonb(response), tenant_id, epoch))
 
 
 def invalidate_tenant(tenant_id: str) -> None:
-    """Apaga as respostas guardadas da empresa (exato e semântico); as de outras empresas ficam."""
-    with db.connect() as conn:
+    """Apaga as respostas guardadas da empresa (exato e semântico); as de outras empresas ficam.
+    Sobe a época na mesma transação, para que um /ask já em andamento não grave resposta velha depois."""
+    with db.connect() as conn, conn.transaction():
+        conn.execute("INSERT INTO cache_epoch (tenant_id, epoch) VALUES (%s, 1) "
+                     "ON CONFLICT (tenant_id) DO UPDATE SET epoch = cache_epoch.epoch + 1", (tenant_id,))
         conn.execute("DELETE FROM answer_cache WHERE tenant_id = %s", (tenant_id,))
         conn.execute("DELETE FROM semantic_cache WHERE tenant_id = %s", (tenant_id,))
