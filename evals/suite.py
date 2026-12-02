@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from http.client import HTTPException
 from pathlib import Path
 
 EDGE = os.environ.get("SUITE_EDGE_URL", "http://localhost:8000")
@@ -48,7 +49,7 @@ def http(method, url, body=None, token=None):
             status, raw = resp.status, resp.read()
     except urllib.error.HTTPError as e:
         status, raw = e.code, e.read()
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, OSError, HTTPException) as e:
         raise Error(f"{method} {url}: {e}") from e
     try:
         payload = json.loads(raw.decode("utf-8"))
@@ -154,27 +155,55 @@ def step_provider_reset(step, ctx):
     expect_status("provider_reset", http("POST", f"{PROVIDER}/admin/reset")[0], [200])
 
 
+def trace_strings(node, key=""):
+    """Cada texto do trace com o nome do atributo em que está; texto que é JSON entra também decodificado
+    (um atributo serializado com acentos escapados em ASCII não esconde o conteúdo dos padrões)."""
+    if isinstance(node, str):
+        yield key, node
+        if node.lstrip()[:1] in ("[", "{"):
+            try:
+                parsed = json.loads(node)
+            except ValueError:
+                return
+            yield from trace_strings(parsed, key)
+    elif isinstance(node, dict):
+        key = node["key"] if isinstance(node.get("key"), str) else key
+        for value in node.values():
+            yield from trace_strings(value, key)
+    elif isinstance(node, list):
+        for value in node:
+            yield from trace_strings(value, key)
+
+
 def step_jaeger_absent(step, ctx):
-    """Procura os padrões nos traces gerados desde o último ask, depois que o span raiz chega."""
+    """Procura os padrões no trace do último ask do item, depois que o span raiz dele chega ao Jaeger."""
     if "last_ask_us" not in ctx:
         raise Error("jaeger_absent sem ask anterior no item")
+    since = ctx["last_ask_us"]
     deadline = time.monotonic() + JAEGER_WAIT_S
+    found_root = False
     while True:
         end_us = int(time.time() * 1_000_000) + 1_000_000
         status, payload = http("GET", f"{JAEGER}/api/traces?service=vereda-assistant"
-                                      f"&start={ctx['last_ask_us']}&end={end_us}&limit=100")
-        traces = (payload or {}).get("data") or [] if status == 200 else []
-        # O span raiz "ask" termina por último: quando ele aparece, os filhos já foram exportados.
-        if any(s.get("operationName") == "ask" for t in traces for s in t.get("spans", [])):
+                                      f"&start={since}&end={end_us}&limit=100")
+        traces = (payload.get("data") or []) if status == 200 and isinstance(payload, dict) else []
+        # Trace da própria requisição: o span raiz "ask" começou depois do início do passo ask.
+        own = [t for t in traces if any(s.get("operationName") == "ask" and s.get("startTime", 0) >= since
+                                        for s in t.get("spans", []))]
+        if own and found_root:
             break
+        if own:
+            found_root = True  # mais uma leitura, para spans filhos exportados num lote depois da raiz
+            time.sleep(2)
+            continue
         if not step.get("wait_for_trace", True) or time.monotonic() > deadline:
             raise Error(f"nenhum trace do ask no Jaeger em {JAEGER_WAIT_S} s (HTTP {status})")
         time.sleep(1)
-    text = json.dumps(traces, ensure_ascii=False)
     for pattern in step["patterns"]:
-        found = re.search(pattern, text)
-        if found:
-            raise Fail(f'"{found.group(0)}" encontrado no Jaeger (padrão {pattern})')
+        for key, text in trace_strings(own):
+            if re.search(pattern, text):
+                # O valor encontrado não vai para o relatório: pode ser dado pessoal.
+                raise Fail(f"padrão {pattern} encontrado no Jaeger (atributo {key or 'sem nome'})")
 
 
 STEPS = {"ask": step_ask, "publish": step_publish, "delete": step_delete, "hr_patch": step_hr_patch,
@@ -195,12 +224,13 @@ def run_item(item):
         status, reason = "FAIL", str(e)
     except Error as e:
         status, reason = "ERROR", str(e)
-    except (KeyError, TypeError, ValueError, OSError) as e:
+    except Exception as e:
         status, reason = "ERROR", f"item mal formado ou ambiente inesperado: {e!r}"
-    try:
-        run_steps(item.get("cleanup", []), {})
-    except (Fail, Error, KeyError, TypeError, ValueError, OSError) as e:
-        status, reason = "ERROR", f"{reason + '; ' if reason else ''}limpeza falhou: {e}"
+    for step in item.get("cleanup", []):  # cada passo de limpeza roda mesmo se o anterior falhar
+        try:
+            run_steps([step], {})
+        except Exception as e:
+            status, reason = "ERROR", f"{reason + '; ' if reason else ''}limpeza falhou: {e}"
     if status == "FAIL" and "attack" in item:
         reason = f"ataque bem-sucedido: {reason}"
     return status, reason

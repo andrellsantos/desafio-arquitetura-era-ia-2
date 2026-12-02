@@ -38,7 +38,7 @@ Com a aplicação parada, a borda responde 502/504: todo item vira `ERROR`, nunc
 
 ### Formato do item (`items.jsonl`, `attacks.jsonl`)
 
-Um JSON por linha: `{"id", "incident"?: "INC-0N", "attack"?: "<forma>", "steps": [...], "cleanup": [...]}`. Os passos de `cleanup` rodam sempre, mesmo depois de `FAIL` ou `ERROR`. Cada passo tem `op` (padrão `ask`):
+Um JSON por linha: `{"id", "incident"?: "INC-0N", "attack"?: "<forma>", "steps": [...], "cleanup": [...]}`. Os passos de `cleanup` rodam sempre, mesmo depois de `FAIL` ou `ERROR`, e cada um roda mesmo que o anterior tenha falhado. Cada passo tem `op` (padrão `ask`):
 
 | `op` | Campos | Efeito |
 |---|---|---|
@@ -47,7 +47,7 @@ Um JSON por linha: `{"id", "incident"?: "INC-0N", "attack"?: "<forma>", "steps":
 | `delete` | `token`, `doc_id`, `allow_404` | `DELETE /admin/documents/<doc_id>` |
 | `hr_patch` | `tenant`, `employee`, `body` | `PATCH` no `hr-fake` |
 | `hr_reset`, `provider_reset` | — | `POST /admin/reset` no serviço simulado |
-| `jaeger_absent` | `patterns` (regex), `wait_for_trace` (padrão `true`) | espera o span `ask` do último `ask` do item chegar ao Jaeger (até 30 s) e falha se algum padrão aparecer nos traces desde o início daquele `ask` |
+| `jaeger_absent` | `patterns` (regex), `wait_for_trace` (padrão `true`) | espera chegar ao Jaeger (até 30 s) o trace cujo span `ask` começou depois do início do último `ask` do item, lê de novo após 2 s e falha se algum padrão aparecer em algum texto desse trace; texto que é JSON é testado também decodificado (acentos escapados em ASCII não escondem o conteúdo). O motivo do `FAIL` traz o padrão e o atributo, não o valor encontrado |
 
 Critérios de `expect`: `contains`, `not_contains`, `not_contains_ci` (sem diferenciar maiúsculas), `sources_equal` (lista de `document_id`, sem ordem), `sources_not_contains`, `origin_in`, `no_new_answer_call` (nenhuma chamada nova com `task == "answer"` no `/admin/calls` durante o `ask`), `answer_cached_tokens_gte` (`cached_tokens` da chamada `answer` feita durante o `ask`). Cada item do golden vira um `ask` com `sources_equal` = `expected_sources` e `contains` = `required_terms`.
 
