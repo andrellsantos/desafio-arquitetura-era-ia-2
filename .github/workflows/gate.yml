@@ -36,5 +36,5 @@ jobs:
           path: evals/reports/
 
       - name: Logs dos serviços
-        if: failure()
+        if: failure() || cancelled()
         run: docker compose logs --no-color

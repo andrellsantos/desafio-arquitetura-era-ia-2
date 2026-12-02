@@ -43,7 +43,9 @@ def run_main(baseline, run):
         path = Path(tmp) / "baseline.json"
         path.write_text(json.dumps(baseline), encoding="utf-8")
         out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")  # main() chama stdout.reconfigure
-        with mock.patch.object(gate, "BASELINE", path),                 mock.patch.dict(sys.modules, {"suite": SimpleNamespace(run=run)}), redirect_stdout(out):
+        with (mock.patch.object(gate, "BASELINE", path),
+              mock.patch.dict(sys.modules, {"suite": SimpleNamespace(run=run)}),
+              redirect_stdout(out)):
             code = gate.main()
         out.flush()
         return code, out.buffer.getvalue().decode("utf-8")

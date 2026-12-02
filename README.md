@@ -12,6 +12,12 @@ Cada incidente foi reproduzido na aplicação recebida e virou item de uma suít
 
 Pré-requisitos: Docker com Compose v2, Python 3 (a suíte e o gate usam só a biblioteca padrão, sem `pip install`) e um shell POSIX (Linux, macOS ou Git Bash no Windows). O ambiente usa as portas `8000` (borda), `8090` (`provider-fake`), `8091` (`hr-fake`), `5432` (Postgres) e `16686` (Jaeger) do host; o `otel-collector` não publica porta no host. Nos comandos abaixo, `python3` é o nome no Linux e no CI; no Windows, use `python`.
 
+No Git Bash, `curl -d` com uma pergunta acentuada falhou com `{"detail":"There was an error parsing the body"}`; mandar o corpo pela entrada padrão funcionou:
+
+```bash
+printf '{"question": "%s"}' "Qual o valor do vale-refeição?" | curl -s localhost:8000/ask -H "Authorization: Bearer tok-ana" -H "Content-Type: application/json" --data-binary @-
+```
+
 ### Subida em `production`
 
 ```bash
@@ -91,7 +97,7 @@ curl -s "localhost:16686/api/traces?service=vereda-assistant&limit=500" | grep -
 
 ## Gate e CI
 
-Regra (`evals/gate.py`): o gate aprova se e somente se todo item está `PASS` agora. A suíte dá três estados a cada item: `PASS`, `FAIL` (um critério não foi cumprido) e `ERROR` (o avaliador não conseguiu medir: `/ask` sem HTTP 200 ou fora do contrato, serviço inacessível, nenhum trace no Jaeger em 30 s). Com a aplicação parada a borda responde `502` e o item vira `ERROR`, nunca `PASS`. Item da baseline que não rodou conta como `ERROR`. Cada reprovado leva o primeiro rótulo que se aplica:
+Regra (`evals/gate.py`): o gate aprova se e somente se todo item está `PASS` agora. A suíte dá três estados a cada item: `PASS`, `FAIL` (um critério não foi cumprido) e `ERROR` (o avaliador não conseguiu medir: `/ask` sem HTTP 200 ou fora do contrato, serviço inacessível, nenhum trace no Jaeger em 30 s, pré-condição do item que não se cumpriu, item mal formado ou limpeza do item que falhou; ver `evals/suite.py`). Com a aplicação parada a borda responde `502` e o item vira `ERROR`, nunca `PASS`. Item da baseline que não rodou conta como `ERROR`. Cada reprovado leva o primeiro rótulo que se aplica:
 
 | Rótulo | Quando |
 |---|---|
@@ -103,7 +109,7 @@ Regra (`evals/gate.py`): o gate aprova se e somente se todo item está `PASS` ag
 
 Códigos de saída: `0` aprovado; `1` reprovado, inclusive quando a suíte lança exceção; `2` baseline ausente, ilegível ou sem itens, conferido antes de rodar a suíte. A baseline `evals/baselines/v1-baseline.json` foi gravada no commit da tag `v1-baseline` (29 itens: 14 `PASS`, 15 `FAIL`) e não é regenerada na `main`. `golden.jsonl`, `items.jsonl` e `attacks.jsonl` também ficam como estavam na tag; item novo entra em `evals/observability.jsonl`, sai com `baseline: NOVO` e precisa passar.
 
-Saída do gate: uma linha por item e, abaixo de cada reprovado, o motivo da suíte e o rótulo. Trecho do log da execução reprovada do CI (correção do INC-01 desfeita, link abaixo):
+Saída do gate: primeiro vêm as linhas da própria suíte (uma por item, o motivo abaixo de cada reprovado e o resumo `suite: N PASS, N FAIL, N ERROR`); depois, as do gate (uma por item com o estado na baseline e o atual e, abaixo de cada reprovado, o motivo da suíte e o rótulo), terminando em `gate: ...`. Por isso cada item aparece duas vezes. Trecho do bloco do gate no log do run `pull_request` 46928765804 (correção do INC-01 desfeita, link abaixo); o run `push` 46925555214 tem as mesmas linhas:
 
 ```
 PASS  estrela-ferias-antecedencia               baseline: PASS   agora: PASS
@@ -134,12 +140,12 @@ python3 evals/gate.py; echo "exit=$?"        # gate: REPROVADO, itens com [ERRO 
 docker compose start app
 ```
 
-CI: `.github/workflows/gate.yml` roda em todo `push` e `pull_request`, em `ubuntu-latest`, sem segredo. Passos: `python3 -m unittest evals/test_gate.py`, `cp .env.example .env` e `docker compose up -d --build --wait`, `python3 evals/gate.py`, upload de `evals/reports/` como artefato `relatorio-da-suite` (sempre) e `docker compose logs` quando falha.
+CI: `.github/workflows/gate.yml` dispara em `push` e `pull_request` (bloco `on:`), em `ubuntu-latest`, sem segredo. Passos: `python3 -m unittest evals/test_gate.py`, `cp .env.example .env` e `docker compose up -d --build --wait`, `python3 evals/gate.py`, upload de `evals/reports/` como artefato `relatorio-da-suite` (sempre) e `docker compose logs` com `if: failure() || cancelled()`.
 
 Execuções do workflow:
 
 - Aprovada na `main` (push do commit `c4d3e46`; 30 `PASS`, 0 `FAIL`, 0 `ERROR`; `gate: APROVADO`): https://github.com/andrellsantos/desafio-arquitetura-era-ia-2/actions/runs/46925143843
-- Reprovada por uma correção desfeita de propósito: https://github.com/andrellsantos/desafio-arquitetura-era-ia-2/actions/runs/46925555214. A branch `demo/desfaz-inc01` tem um único commit sobre a `main` que tira a empresa da chave do cache exato e do filtro do cache semântico (`app/assistant/cache.py`). Resultado: 28 `PASS`, 2 `FAIL`, 0 `ERROR`; os dois reprovados são `inc01-vr-boreal-mesma-frase` e `inc01-vr-boreal-frase-parecida`, com `baseline: FAIL`, e a última linha é `gate: REPROVADO (2 itens: 2 INCIDENTE/ATAQUE)`. Esse link é o run do evento `push` dessa branch, que é a branch do [PR #1](https://github.com/andrellsantos/desafio-arquitetura-era-ia-2/pull/1) (fechado sem merge). Abrir e reabrir o PR não gerou run do evento `pull_request` no fork; a causa não foi identificada.
+- Reprovada por uma correção desfeita de propósito, no [PR #1](https://github.com/andrellsantos/desafio-arquitetura-era-ia-2/pull/1) (fechado sem merge): https://github.com/andrellsantos/desafio-arquitetura-era-ia-2/actions/runs/46928765804 (evento `pull_request`, `failure`). A branch `demo/desfaz-inc01` tem um único commit sobre a `main` (`68d94ed`) que tira a empresa da chave do cache exato e do filtro do cache semântico (`app/assistant/cache.py`). Resultado: 28 `PASS`, 2 `FAIL`, 0 `ERROR`; os dois reprovados são `inc01-vr-boreal-mesma-frase` e `inc01-vr-boreal-frase-parecida`, com `baseline: FAIL`, e a última linha é `gate: REPROVADO (2 itens: 2 INCIDENTE/ATAQUE)`. O run do evento `push` dessa branch, no mesmo commit, reprovou com o mesmo resultado: https://github.com/andrellsantos/desafio-arquitetura-era-ia-2/actions/runs/46925555214.
 
 ## Mapa de decisões
 

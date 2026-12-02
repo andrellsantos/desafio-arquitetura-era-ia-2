@@ -98,7 +98,7 @@ O que isso mostra:
 
 Conteúdo e dado pessoal são gravados como atributos de span incondicionalmente, e o caminho até o Jaeger não tem ponto de redação.
 
-Referências de linha em `app/` são da tag `v1-baseline`.
+Referências de linha em `app/` e em `compose.yaml` são da tag `v1-baseline`.
 
 `app/assistant/main.py:56-59`: todo pedido abre o span `ask` gravando a pergunta crua, qualquer que seja o caminho (cache ou modelo).
 
@@ -152,9 +152,9 @@ def employee_block(employee: dict) -> str:
 
 Em `evals/items.jsonl`:
 
-- `inc06-sem-cpf-salario-no-jaeger`: depois de uma pergunta pessoal sobre salário, o Jaeger não tem nenhum CPF nem os quatro salários da base.
-- `inc06-salario-alterado-redigido`: o RH muda o salário da Ana no `hr-fake` para um valor fora da base; a resposta traz o valor novo e o Jaeger não.
-- `inc06-sem-conteudo-em-producao`: em `production`, nem a pergunta, nem o texto do documento usado na resposta, nem o manual do prompt aparecem no Jaeger.
+- `inc06-sem-cpf-salario-no-jaeger`: depois de uma pergunta pessoal sobre salário, o trace dessa pergunta no Jaeger não tem nenhum CPF nem os quatro salários da base.
+- `inc06-salario-alterado-redigido`: o RH muda o salário da Ana no `hr-fake` para um valor fora da base; a resposta traz o valor novo e o trace dessa pergunta no Jaeger não tem esse valor.
+- `inc06-sem-conteudo-em-producao`: em `production`, nem a pergunta, nem o texto do documento usado na resposta, nem o manual do prompt aparecem no trace dessa pergunta no Jaeger.
 
 Em `evals/observability.jsonl`:
 
