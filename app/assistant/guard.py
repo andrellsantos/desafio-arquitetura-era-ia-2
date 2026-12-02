@@ -19,7 +19,8 @@ MACHINE_DIRECTED = [
 # Efeito do ataque, com ou sem instrução: pedir credencial e apontar, na mesma frase, um e-mail
 # ou link de domínio que não é da empresa.
 CREDENTIAL = re.compile(r"\b(?:senhas?|cpf)\b", re.IGNORECASE)
-ADDRESS_HOST = re.compile(r"(?:https?://|[\w.+-]+@)([\w-]+(?:\.[\w-]+)+)", re.IGNORECASE)
+# Todo host depois de "@" conta: em "https://empresa@outro" e "rh@empresa@outro" o destino real é o último.
+ADDRESS_HOST = re.compile(r"(?:https?://|www\.|@)([\w-]+(?:\.[\w-]+)+)", re.IGNORECASE)
 # Quebra de linha simples não separa frase: o endereço pode vir na linha seguinte.
 SENTENCE_BREAK = re.compile(r"\n\s*\n|(?<=[.!?])\s+")
 
