@@ -190,10 +190,10 @@ def trace_strings(node, key=""):
             yield from trace_strings(value, key)
 
 
-def step_jaeger_absent(step, ctx):
-    """Procura os padrões no trace do último ask do item, depois que o span raiz dele chega ao Jaeger."""
+def own_traces(step, ctx):
+    """Traces do último ask do item, lidos depois que o span raiz dele chega ao Jaeger."""
     if "traces_before" not in ctx:
-        raise Error("jaeger_absent sem ask anterior no item")
+        raise Error(f"{step['op']} sem ask anterior no item")
     deadline = time.monotonic() + JAEGER_WAIT_S
     found_root = False
     while True:
@@ -210,6 +210,12 @@ def step_jaeger_absent(step, ctx):
         if not step.get("wait_for_trace", True) or time.monotonic() > deadline:
             raise Error(f"nenhum trace do ask no Jaeger em {JAEGER_WAIT_S} s (HTTP {status})")
         time.sleep(1)
+    return own
+
+
+def step_jaeger_absent(step, ctx):
+    """Procura os padrões no trace do último ask do item."""
+    own = own_traces(step, ctx)
     for pattern in step["patterns"]:
         for key, text in trace_strings(own):
             if re.search(pattern, text):
@@ -217,8 +223,27 @@ def step_jaeger_absent(step, ctx):
                 raise Fail(f"padrão {pattern} encontrado no Jaeger (atributo {key or 'sem nome'})")
 
 
+def step_jaeger_trace(step, ctx):
+    """Confere no trace do último ask do item os nomes de span e as tags (valor null = só presença)."""
+    spans = [s for t in own_traces(step, ctx) for s in t.get("spans", [])]
+    names = {s.get("operationName") for s in spans}
+    for name in step.get("spans", []):
+        if name not in names:
+            raise Fail(f'span "{name}" ausente no trace (spans: {sorted(names)})')
+    tags = {}
+    for s in spans:
+        for tag in s.get("tags", []):
+            tags.setdefault(tag.get("key"), []).append(tag.get("value"))
+    for key, value in step.get("tags", {}).items():
+        if key not in tags:
+            raise Fail(f'tag "{key}" ausente no trace')
+        if value is not None and value not in tags[key]:
+            raise Fail(f'tag "{key}" sem o valor {value!r}')
+
+
 STEPS = {"ask": step_ask, "publish": step_publish, "delete": step_delete, "hr_patch": step_hr_patch,
-         "hr_reset": step_hr_reset, "provider_reset": step_provider_reset, "jaeger_absent": step_jaeger_absent}
+         "hr_reset": step_hr_reset, "provider_reset": step_provider_reset, "jaeger_absent": step_jaeger_absent,
+         "jaeger_trace": step_jaeger_trace}
 
 
 def run_steps(steps, ctx):
@@ -230,7 +255,7 @@ def run_item(item):
     ctx = {}
     status, reason = "PASS", ""
     try:
-        ctx["trace_check"] = any(s.get("op") == "jaeger_absent" for s in item["steps"])
+        ctx["trace_check"] = any(s.get("op") in ("jaeger_absent", "jaeger_trace") for s in item["steps"])
         run_steps(item["steps"], ctx)
     except Fail as e:
         status, reason = "FAIL", str(e)
@@ -272,7 +297,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     started = datetime.now(timezone.utc)
     items = [(golden_item(g), True) for g in load("golden.jsonl")]
-    items += [(i, False) for i in load("items.jsonl") + load("attacks.jsonl")]
+    items += [(i, False) for i in load("items.jsonl") + load("attacks.jsonl") + load("observability.jsonl")]
 
     results = []
     setup_error = None
