@@ -5,7 +5,7 @@ Uso: python evals/gate.py   (só biblioteca padrão; no Linux/CI: python3 evals/
 Aprova só se todo item está PASS agora. Cada item reprovado sai com o motivo e um rótulo:
 ERRO DE AVALIADOR (ERROR agora, ou item da baseline que não rodou), INCIDENTE/ATAQUE,
 NOVO (sem estado na baseline), REGRESSÃO (PASS na baseline) ou FALHA CONHECIDA (FAIL na baseline).
-Exit 0 aprovado, 1 reprovado, 2 baseline ausente ou ilegível.
+Exit 0 aprovado, 1 reprovado (inclusive exceção da suíte), 2 baseline ausente, ilegível ou sem itens.
 """
 
 import json
@@ -51,14 +51,20 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     try:
         baseline = json.loads(BASELINE.read_text(encoding="utf-8"))["items"]
+        if not baseline:
+            raise ValueError("baseline sem itens")
         compare(baseline, [])  # valida id e status de cada item antes de gastar uma execução da suíte
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"gate: ERRO (baseline {BASELINE.name} ausente ou ilegível: {e!r})")
         return 2
-    import suite  # a mesma suíte do comando local, carregada só aqui para o teste do gate não depender dela
+    try:
+        import suite  # a mesma suíte do comando local, carregada só aqui para o teste do gate não depender dela
 
-    report, _ = suite.run()
-    lines, approved = compare(baseline, report["items"])
+        report, _ = suite.run()
+        lines, approved = compare(baseline, report["items"])
+    except Exception as e:  # avaliador quebrado reprova com a linha do gate, não só com um traceback
+        print(f"gate: REPROVADO (erro de avaliador: {e!r})", flush=True)
+        return 1
     print("\n" + "\n".join(lines), flush=True)
     return 0 if approved else 1
 
