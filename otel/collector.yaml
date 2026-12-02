@@ -1,0 +1,39 @@
+# Todo trace da aplicação passa por aqui antes do Jaeger.
+# A redação roda no Collector para valer em qualquer ambiente e para qualquer
+# versão da aplicação: CPF e o valor da linha "Salário:" viram marcadores.
+#
+# Escapes: "$$" é o "$" literal (o Collector expande "${...}" como variável de
+# ambiente); as strings OTTL ficam entre aspas duplas dentro de aspas simples
+# do YAML, por isso a barra invertida da regex aparece dobrada.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  transform/redact:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - 'replace_all_patterns(span.attributes, "value", "\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}", "[CPF]")'
+          - 'replace_all_patterns(span.attributes, "value", "(?i)(sal[aá]rio:\\s*)R\\$\\s?[\\d.]+,\\d{2}", "$${1}[SALARIO]")'
+      - context: spanevent
+        statements:
+          - 'replace_all_patterns(spanevent.attributes, "value", "\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}", "[CPF]")'
+          - 'replace_all_patterns(spanevent.attributes, "value", "(?i)(sal[aá]rio:\\s*)R\\$\\s?[\\d.]+,\\d{2}", "$${1}[SALARIO]")'
+  batch: {}
+
+exporters:
+  otlp_grpc:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [transform/redact, batch]
+      exporters: [otlp_grpc]
