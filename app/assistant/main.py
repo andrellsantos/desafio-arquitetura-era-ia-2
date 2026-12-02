@@ -56,7 +56,6 @@ def ask(body: AskRequest,
     with telemetry.tracer.start_as_current_span("ask") as span:
         span.set_attribute("app.tenant_id", tenant_id)
         span.set_attribute("app.employee_id", x_employee_id or "")
-        span.set_attribute("app.question", question)
 
         with telemetry.tracer.start_as_current_span("cache.exact"):
             cached = cache.get_exact(question)
@@ -82,6 +81,9 @@ def ask(body: AskRequest,
         with telemetry.tracer.start_as_current_span(f"chat {config.CHAT_MODEL}") as chat_span:
             chat_span.set_attribute("gen_ai.operation.name", "chat")
             chat_span.set_attribute("gen_ai.request.model", config.CHAT_MODEL)
+            if config.CAPTURE_CONTENT:
+                # ensure_ascii=False: com o acento escapado, a redação de "Salário" no Collector não casa.
+                chat_span.set_attribute("gen_ai.input.messages", json.dumps(messages, ensure_ascii=False))
             text, usage = llm.chat(messages)
             chat_span.set_attribute("gen_ai.usage.input_tokens", usage.get("prompt_tokens", 0))
             chat_span.set_attribute("gen_ai.usage.output_tokens", usage.get("completion_tokens", 0))
@@ -98,8 +100,6 @@ def ask(body: AskRequest,
         cache.put_semantic(question, embedding, response)
 
         span.set_attribute("app.origin", "model")
-        span.set_attribute("app.prompt", messages[1]["content"])
-        span.set_attribute("app.answer", answer)
         span.set_attribute("app.total_tokens", usage.get("total_tokens", 0))
         return {**response, "origin": "model"}
 

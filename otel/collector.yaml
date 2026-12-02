@@ -6,7 +6,7 @@
 # [SALARIO]; valor separado do rótulo por uma palavra ("salário de R$ ...")
 # não é redigido. A troca para no último dígito, não no fim da linha: em JSON a
 # quebra de linha é o texto "\n" e o resto da mensagem seria apagado. Um número
-# logo depois do salário, separado dele só por espaço, também é trocado.
+# logo depois do salário, separado dele só por espaço, ponto ou vírgula, também é trocado.
 #
 # error_mode propagate: se uma instrução falhar, o lote é descartado em vez de
 # seguir para o Jaeger sem redação (perde-se o trace, não vaza o dado).
