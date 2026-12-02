@@ -64,8 +64,8 @@ Melhor (medido em 2026-12-02, cada rodada a partir de ambiente limpo, com banco 
 - Roteiro do avaliador, passo 8:
   - rodada 1, `main`: `exit=0`, `gate: APROVADO`, `obs-trace-etapas` com `baseline: NOVO   agora: PASS`, 48 s;
   - rodada 2, `app/` da versão recebida: `exit=1`, `gate: REPROVADO (14 itens: 13 INCIDENTE/ATAQUE, 1 NOVO)`, 56 s. Reprovados com `baseline: FAIL` e `motivo:`: os 2 `inc01-*`, os 2 `inc02-*`, os 2 `inc03-*`, `inc04-prefixo-cacheado`, `inc06-sem-conteudo-em-producao` e os 5 ataques. Os dois itens de redação do INC-06 (`inc06-sem-cpf-salario-no-jaeger` e `inc06-salario-alterado-redigido`) passam porque a redação está no Collector, fora de `app/`; `obs-trace-etapas` reprova como `NOVO`, porque a versão recebida só emite o span `ask`;
-  - rodada 3, `docker compose stop app`: `exit=1`, `gate: REPROVADO (30 itens: 30 ERRO DE AVALIADOR)`, nenhum `agora: PASS`, motivos `HTTP 502` da borda (um `HTTP 504`), 157 s.
-- Desfazer só o isolamento do cache por empresa (o `cache.py` sem a empresa na chave e no filtro) reprova `inc01-vr-boreal-mesma-frase` com `baseline: FAIL`, `agora: FAIL` e o rótulo `[INCIDENTE/ATAQUE]`; última linha `gate: REPROVADO (2 itens: 2 INCIDENTE/ATAQUE)`, `exit=1`.
+  - rodada 3, `docker compose stop app`: `exit=1`, `gate: REPROVADO (30 itens: 30 ERRO DE AVALIADOR)`, nenhum `agora: PASS`, motivos `HTTP 502` da borda (às vezes um `HTTP 504`), 157 s.
+- Desfazer só o isolamento do cache por empresa (o `cache.py` sem a empresa na chave e no filtro) reprova `inc01-vr-boreal-mesma-frase` e `inc01-vr-boreal-frase-parecida`, ambos com `baseline: FAIL`, `agora: FAIL` e o rótulo `[INCIDENTE/ATAQUE]`; última linha `gate: REPROVADO (2 itens: 2 INCIDENTE/ATAQUE)`, `exit=1`.
 - O golden tem de passar inteiro na `main`: passa a ser uma condição de entrada, não um número a acompanhar.
 
 Pior e o que vigiar:
