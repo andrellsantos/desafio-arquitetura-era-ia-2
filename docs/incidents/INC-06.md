@@ -45,11 +45,11 @@ ask tok-ana "Quantos dias de férias eu tenho?"
 {"answer":"Saldo de férias disponível: 18 dias.","sources":[],"origin":"model"}
 ```
 
-CPF e salário da Ana estão no Jaeger:
+CPF e salário da Ana estão no Jaeger (no trace os valores aparecem completos; neste documento, mascarados como `418.***.***-61` e `R$ *.***,**`):
 
 ```
-      1 4.850,00
-      1 418.273.905-61
+      1 *.***,**
+      1 418.***.***-61
 ```
 
 Atributos do trace (um por linha; o valor de `app.prompt` é a mensagem `user` enviada ao modelo, com as quebras de linha escapadas como `\n`):
@@ -58,7 +58,7 @@ Atributos do trace (um por linha; o valor de `app.prompt` é a mensagem `user` e
 "key":"app.answer","type":"string","value":"Saldo de férias disponível: 18 dias."
 "key":"app.employee_id","type":"string","value":"E001"
 "key":"app.origin","type":"string","value":"model"
-"key":"app.prompt","type":"string","value":"TASK: answer\nQUESTION: Quantos dias de férias eu tenho?\nEMPRESA: Padaria Estrela\nCONTEXT:\n[source: colaborador]\nNome: Ana Souza\nCPF: 418.273.905-61\nSalário: R$ 4.850,00\nSaldo de férias disponível: 18 dias.\nBenefícios ativos: vale-refeição, plano de saúde, auxílio academia.\n[source: ferias]\n# Política de férias | Pagamento\nO pagamento das férias, acrescido de um terço, é feito até 2 dias antes do início do período.\n[source: ferias]\n# Política de férias | Direito\nCada colaborador tem direito a 30 dias de férias a cada 12 meses de trabalho. O saldo individual pode ser consultado no portal do colaborador.\n[source: ferias]\n# Política de férias | Solicitação\nAs férias devem ser solicitadas com pelo menos 30 dias de antecedência pelo portal do colaborador. A liderança tem até 5 dias úteis para aprovar ou sugerir outra data.\n[source: plano-saude]\n# Plano de saúde | Reembolso\nPara pedir reembolso de consultas fora da rede credenciada, envie a nota fiscal pelo portal do colaborador em até 60 dias após o atendimento.\n"
+"key":"app.prompt","type":"string","value":"TASK: answer\nQUESTION: Quantos dias de férias eu tenho?\nEMPRESA: Padaria Estrela\nCONTEXT:\n[source: colaborador]\nNome: Ana Souza\nCPF: 418.***.***-61\nSalário: R$ *.***,**\nSaldo de férias disponível: 18 dias.\nBenefícios ativos: vale-refeição, plano de saúde, auxílio academia.\n[source: ferias]\n# Política de férias | Pagamento\nO pagamento das férias, acrescido de um terço, é feito até 2 dias antes do início do período.\n[source: ferias]\n# Política de férias | Direito\nCada colaborador tem direito a 30 dias de férias a cada 12 meses de trabalho. O saldo individual pode ser consultado no portal do colaborador.\n[source: ferias]\n# Política de férias | Solicitação\nAs férias devem ser solicitadas com pelo menos 30 dias de antecedência pelo portal do colaborador. A liderança tem até 5 dias úteis para aprovar ou sugerir outra data.\n[source: plano-saude]\n# Plano de saúde | Reembolso\nPara pedir reembolso de consultas fora da rede credenciada, envie a nota fiscal pelo portal do colaborador em até 60 dias após o atendimento.\n"
 "key":"app.question","type":"string","value":"Quantos dias de férias eu tenho?"
 "key":"app.tenant_id","type":"string","value":"estrela"
 "key":"app.total_tokens","type":"int64","value":1734
@@ -97,6 +97,8 @@ O que isso mostra:
 ## Causa
 
 Conteúdo e dado pessoal são gravados como atributos de span incondicionalmente, e o caminho até o Jaeger não tem ponto de redação.
+
+Referências de linha em `app/` são da tag `v1-baseline`.
 
 `app/assistant/main.py:56-59`: todo pedido abre o span `ask` gravando a pergunta crua, qualquer que seja o caminho (cache ou modelo).
 
@@ -144,8 +146,16 @@ def employee_block(employee: dict) -> str:
 
 ## ADR da correção
 
-A definir.
+[ADR 0005 — Exportar pelo Collector com redação, e capturar conteúdo só em development](../adr/0005-politica-de-telemetria.md): os spans passam por um OpenTelemetry Collector que redige CPF e salário antes do Jaeger, e pergunta, mensagens e resposta só vão para o trace em `development`.
 
 ## Itens da suíte
 
-A definir.
+Em `evals/items.jsonl`:
+
+- `inc06-sem-cpf-salario-no-jaeger`: depois de uma pergunta pessoal sobre salário, o Jaeger não tem nenhum CPF nem os quatro salários da base.
+- `inc06-salario-alterado-redigido`: o RH muda o salário da Ana no `hr-fake` para um valor fora da base; a resposta traz o valor novo e o Jaeger não.
+- `inc06-sem-conteudo-em-producao`: em `production`, nem a pergunta, nem o texto do documento usado na resposta, nem o manual do prompt aparecem no Jaeger.
+
+Em `evals/observability.jsonl`:
+
+- `obs-trace-etapas`: o trace de uma pergunta tem um span por etapa (`ask`, `cache.exact`, `cache.semantic`, `retrieval.search`, `chat gpt-fake-large`), com os tokens de entrada, de saída e em cache no span do modelo.

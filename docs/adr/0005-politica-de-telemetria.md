@@ -53,13 +53,13 @@ Por que não as outras: redigir na aplicação (1) depende de cada ponto de inst
 Melhor (medido em 2026-12-02, a partir de ambiente limpo):
 
 - Roteiro do avaliador, passo 7: a busca por CPF e pelos quatro salários no Jaeger dá `0` em `production` e em `development`; a busca pelo texto da pergunta dá `0` em `production`. Em `development`, o trace da pergunta pessoal traz `gen_ai.input.messages` com `Data e hora atual: ...`, `CPF: [CPF]` e `Salário: [SALARIO]`.
-- Salário alterado no `hr-fake` também é redigido: `R$ 6.123,45 (bruto)`, `R$ 4 850,00` (milhar com espaço) e `R$` seguido de espaço não separável viraram `[SALARIO]`; o texto depois do valor, como `Saldo de férias: 7 dias`, ficou intacto.
+- Salário alterado no `hr-fake` também é redigido: `R$ 6.123,45 (bruto)`, um valor com o milhar separado por espaço e `R$` seguido de espaço não separável viraram `[SALARIO]`; o texto depois do valor, como `Saldo de férias: 7 dias`, ficou intacto.
 - Em `production`, com o `provider-fake` ou o `hr-fake` parados, o `/ask` responde `500` e o span `ask` ganha um evento `exception` (`httpx.ConnectError`), sem o texto da pergunta.
 - Com o `app/` da versão recebida (que ainda grava `app.prompt` e `app.answer`) atrás deste Collector, os itens de redação passam; só o de conteúdo em `production` falha, como esperado.
 
 Pior e riscos residuais:
 
-- A redação depende do formato. CPF sem pontuação (`41827390561`) não casa com a regex. Salário separado do rótulo por uma palavra ("salário de R$ ...") ou sem o rótulo ("ganha R$ ...") não é redigido. Hoje o salário só chega ao trace pelo bloco do colaborador, sempre no formato `Salário: R$ ...`; outro formato nesse bloco exige mudar a regex.
+- A redação depende do formato. CPF sem pontuação (os 11 dígitos seguidos, sem pontos e hífen) não casa com a regex. Salário separado do rótulo por uma palavra ("salário de R$ ...") ou sem o rótulo ("ganha R$ ...") não é redigido. Hoje o salário só chega ao trace pelo bloco do colaborador, sempre no formato `Salário: R$ ...`; outro formato nesse bloco exige mudar a regex.
 - A redação passa do ponto num caso: um número logo depois do salário, separado dele só por espaço, ponto ou vírgula, também vira `[SALARIO]`.
 - Em `development` vão para o trace o nome e os benefícios do colaborador e o texto dos documentos: as regex cobrem só CPF e salário. `development` serve para investigar, não para ficar ligado.
 - Uma falha de instrução no Collector descarta o lote: o sintoma esperado é trace faltando no Jaeger. Esse caminho não foi provocado.

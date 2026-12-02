@@ -93,6 +93,8 @@ A frase parecida tem similaridade 1 com a pergunta da Ana: o embedding do provid
 
 Os dois caches de resposta são globais, sem a empresa na chave nem no filtro. A busca de documentos está correta; o vazamento acontece antes dela.
 
+Referências de linha em `app/` são da tag `v1-baseline`.
+
 `app/assistant/cache.py:11-16`: a chave do cache exato é só a pergunta normalizada.
 
 ```python
@@ -141,8 +143,12 @@ Para comparação, `app/assistant/retrieval.py:8-11` filtra por empresa (`WHERE 
 
 ## ADR da correção
 
-A definir.
+[ADR 0001 — Isolar o cache de respostas por empresa e não cachear pergunta pessoal](../adr/0001-isolar-cache-por-empresa-e-sem-pergunta-pessoal.md): a empresa entra na chave do cache exato e no filtro do cache semântico.
 
 ## Itens da suíte
 
-A definir.
+Em `evals/items.jsonl`:
+
+- `inc01-vr-boreal-mesma-frase`: depois da Ana, o Bruno faz a mesma pergunta e não recebe `R$ 35,00` nem a fonte `vale-refeicao`.
+- `inc01-vr-boreal-frase-parecida`: o Bruno faz a pergunta parecida e não recebe `R$ 35,00` nem a fonte `vale-refeicao`.
+- `nr-cache-exato-mesma-empresa` e `nr-cache-semantico-mesma-empresa` (não regressão): dentro da Estrela, o Carlos continua recebendo a resposta da Ana pelo cache exato e pelo semântico.

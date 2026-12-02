@@ -135,6 +135,8 @@ Com o documento alterado, a reindexação funciona: o índice da Boreal tem só 
 
 Duas falhas independentes: a remoção não alcança o índice (trechos órfãos) e nenhuma mudança na base alcança o que foi derivado dela (caches de resposta).
 
+Referências de linha em `app/` são da tag `v1-baseline`.
+
 `app/assistant/knowledge.py:64-68`: remover um documento apaga só a linha de `documents`; os trechos em `chunks` ficam.
 
 ```python
@@ -168,8 +170,13 @@ def delete_document(tenant_id: str, doc_id: str) -> bool:
 
 ## ADR da correção
 
-A definir.
+[ADR 0002 — Remover trechos órfãos e invalidar os caches da empresa a cada mudança na base](../adr/0002-invalidar-derivados-da-empresa-ao-mudar-a-base.md): o `reindex` apaga os trechos de documento removido e invalida os dois caches da empresa, com uma época por empresa contra a gravação de resposta montada com a base antiga.
 
 ## Itens da suíte
 
-A definir.
+Em `evals/items.jsonl`:
+
+- `inc03-documento-removido`: depois que o RH da Estrela remove o auxílio academia, a mesma pergunta e uma parecida não voltam `R$ 80,00` nem a fonte `auxilio-academia`.
+- `inc03-versao-alterada`: depois que o RH da Boreal publica o home office com `R$ 200,00`, a pergunta volta `R$ 200,00` e não `R$ 150,00`.
+
+O item do golden `boreal-auxilio-home-office` (`evals/golden.jsonl`) continua passando: o `inc03-versao-alterada` publica de novo a versão original ao terminar.

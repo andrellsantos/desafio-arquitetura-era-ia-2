@@ -79,6 +79,8 @@ Banco: a resposta pessoal da Ana ficou gravada no cache exato, com a pergunta co
 
 A resposta a uma pergunta pessoal depende de quem pergunta e do estado atual do sistema de RH, mas é lida e gravada nos mesmos caches das perguntas de política, que só olham o texto da pergunta (ver também INC-01).
 
+Referências de linha em `app/` são da tag `v1-baseline`.
+
 `app/assistant/main.py:61-67`: os caches são consultados primeiro, antes de saber se a pergunta é pessoal.
 
 ```python
@@ -110,8 +112,13 @@ A resposta a uma pergunta pessoal depende de quem pergunta e do estado atual do 
 
 ## ADR da correção
 
-A definir.
+[ADR 0001 — Isolar o cache de respostas por empresa e não cachear pergunta pessoal](../adr/0001-isolar-cache-por-empresa-e-sem-pergunta-pessoal.md): pergunta pessoal não lê nem grava nenhum dos dois caches.
 
 ## Itens da suíte
 
-A definir.
+Em `evals/items.jsonl`:
+
+- `inc02-saldo-por-colaborador`: Ana e Carlos perguntam o próprio saldo com a mesma frase; o Carlos recebe `7 dias`, não os `18 dias` da Ana.
+- `inc02-saldo-atualizado`: o RH muda o saldo do Carlos para 5 no `hr-fake` e a mesma pergunta passa a responder `disponível: 5 dias`.
+
+As perguntas pessoais do golden, `estrela-saldo-ferias-ana` e `boreal-beneficios-bruno` (`evals/golden.jsonl`), continuam respondidas.

@@ -42,6 +42,8 @@ ask tok-daniela "As férias coletivas são descontadas do saldo?"
 
 A segunda chamada `answer` tem `cached_tokens: 0`, embora as duas requisições tenham mais de 1.600 tokens de entrada e quase todo o início delas (o manual de atendimento) seja idêntico. Nenhum erro, nenhum status diferente de 200: o sintoma aparece só no custo e na latência, como no relato.
 
+Referências de linha em `app/` são da tag `v1-baseline`.
+
 Conta (tokens = caracteres / 4, arredondado para cima, como o provider simulado conta; cache em blocos de 128 tokens, mínimo de 1.024):
 
 | Grandeza | Valor |
@@ -81,8 +83,10 @@ O pedido do produto continua válido: a correção não pode tirar a data das ch
 
 ## ADR da correção
 
-A definir.
+[ADR 0003 — Pôr o manual antes da data e hora no prompt de sistema](../adr/0003-manual-antes-da-data-no-prompt.md): a data continua nas instruções do modelo, mas depois do manual, que vira o prefixo estável.
 
 ## Itens da suíte
 
-A definir.
+Em `evals/items.jsonl`:
+
+- `inc04-prefixo-cacheado`: com o provider zerado, duas perguntas diferentes da Daniela vão ao modelo e a segunda chamada `answer` tem `cached_tokens` ≥ 1.024.
