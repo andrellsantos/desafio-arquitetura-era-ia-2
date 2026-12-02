@@ -23,6 +23,7 @@ PROVIDER = os.environ.get("SUITE_PROVIDER_URL", "http://localhost:8090")
 HR = os.environ.get("SUITE_HR_URL", "http://localhost:8091")
 JAEGER = os.environ.get("SUITE_JAEGER_URL", "http://localhost:16686")
 JAEGER_WAIT_S = 30
+JAEGER_WINDOW_US = 3600 * 1_000_000  # janela larga: o relógio da VM do Docker pode divergir do host
 
 EVALS = Path(__file__).resolve().parent
 KB = EVALS.parent / "app" / "knowledge_base"
@@ -111,9 +112,21 @@ def check_answer(resp, expect, ctx):
             raise Fail(f"cached_tokens={cached}, esperado >= {expect['answer_cached_tokens_gte']}")
 
 
+def jaeger_traces():
+    now_us = int(time.time() * 1_000_000)
+    status, payload = http("GET", f"{JAEGER}/api/traces?service=vereda-assistant"
+                                  f"&start={now_us - JAEGER_WINDOW_US}&end={now_us + JAEGER_WINDOW_US}&limit=1000")
+    return status, ((payload.get("data") or []) if status == 200 and isinstance(payload, dict) else [])
+
+
 def step_ask(step, ctx):
+    if ctx.get("trace_check"):
+        # O trace deste ask será o que não estava no Jaeger antes dele (sem comparar relógios host x container).
+        time.sleep(2)  # dá tempo de o lote do ask anterior chegar ao Jaeger
+        status, traces = jaeger_traces()
+        expect_status("jaeger /api/traces", status, [200])
+        ctx["traces_before"] = {t.get("traceID") for t in traces}
     ctx["answer_ids_before"] = {c["id"] for c in answer_calls()}
-    ctx["last_ask_us"] = int(time.time() * 1_000_000)
     status, resp = http("POST", f"{EDGE}/ask", {"question": step["question"]}, step["token"])
     expect_status("ask", status, [200])
     if not (isinstance(resp, dict) and isinstance(resp.get("answer"), str)
@@ -156,16 +169,18 @@ def step_provider_reset(step, ctx):
 
 
 def trace_strings(node, key=""):
-    """Cada texto do trace com o nome do atributo em que está; texto que é JSON entra também decodificado
-    (um atributo serializado com acentos escapados em ASCII não esconde o conteúdo dos padrões)."""
+    """Cada texto do trace com o nome do atributo em que está, também com os escapes \\uXXXX trocados pelo
+    caractere e, se for JSON, decodificado (acentos escapados em ASCII não escondem o conteúdo dos padrões)."""
     if isinstance(node, str):
         yield key, node
-        if node.lstrip()[:1] in ("[", "{"):
-            try:
-                parsed = json.loads(node)
-            except ValueError:
-                return
-            yield from trace_strings(parsed, key)
+        unescaped = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), node)
+        if unescaped != node:
+            yield key, unescaped
+        try:
+            parsed = json.loads(node)
+        except ValueError:
+            return
+        yield from trace_strings(parsed, key)
     elif isinstance(node, dict):
         key = node["key"] if isinstance(node.get("key"), str) else key
         for value in node.values():
@@ -177,19 +192,15 @@ def trace_strings(node, key=""):
 
 def step_jaeger_absent(step, ctx):
     """Procura os padrões no trace do último ask do item, depois que o span raiz dele chega ao Jaeger."""
-    if "last_ask_us" not in ctx:
+    if "traces_before" not in ctx:
         raise Error("jaeger_absent sem ask anterior no item")
-    since = ctx["last_ask_us"]
     deadline = time.monotonic() + JAEGER_WAIT_S
     found_root = False
     while True:
-        end_us = int(time.time() * 1_000_000) + 1_000_000
-        status, payload = http("GET", f"{JAEGER}/api/traces?service=vereda-assistant"
-                                      f"&start={since}&end={end_us}&limit=100")
-        traces = (payload.get("data") or []) if status == 200 and isinstance(payload, dict) else []
-        # Trace da própria requisição: o span raiz "ask" começou depois do início do passo ask.
-        own = [t for t in traces if any(s.get("operationName") == "ask" and s.get("startTime", 0) >= since
-                                        for s in t.get("spans", []))]
+        status, traces = jaeger_traces()
+        # Trace da própria requisição: tem o span raiz "ask" e não estava no Jaeger antes do passo ask.
+        own = [t for t in traces if t.get("traceID") not in ctx["traces_before"]
+               and any(s.get("operationName") == "ask" for s in t.get("spans", []))]
         if own and found_root:
             break
         if own:
@@ -219,6 +230,7 @@ def run_item(item):
     ctx = {}
     status, reason = "PASS", ""
     try:
+        ctx["trace_check"] = any(s.get("op") == "jaeger_absent" for s in item["steps"])
         run_steps(item["steps"], ctx)
     except Fail as e:
         status, reason = "FAIL", str(e)
