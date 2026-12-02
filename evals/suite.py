@@ -224,21 +224,25 @@ def step_jaeger_absent(step, ctx):
 
 
 def step_jaeger_trace(step, ctx):
-    """Confere no trace do último ask do item os nomes de span e as tags (valor null = só presença)."""
+    """Confere no trace do último ask do item os nomes de span e, por span, as tags (valor null = só presença)."""
     spans = [s for t in own_traces(step, ctx) for s in t.get("spans", [])]
     names = {s.get("operationName") for s in spans}
     for name in step.get("spans", []):
         if name not in names:
             raise Fail(f'span "{name}" ausente no trace (spans: {sorted(names)})')
-    tags = {}
-    for s in spans:
-        for tag in s.get("tags", []):
-            tags.setdefault(tag.get("key"), []).append(tag.get("value"))
-    for key, value in step.get("tags", {}).items():
-        if key not in tags:
-            raise Fail(f'tag "{key}" ausente no trace')
-        if value is not None and value not in tags[key]:
-            raise Fail(f'tag "{key}" sem o valor {value!r}')
+    for name, expected in step.get("tags", {}).items():
+        if name not in names:
+            raise Fail(f'span "{name}" ausente no trace (spans: {sorted(names)})')
+        tags = {}
+        for s in spans:
+            if s.get("operationName") == name:
+                for tag in s.get("tags", []):
+                    tags.setdefault(tag.get("key"), []).append(tag.get("value"))
+        for key, value in expected.items():
+            if key not in tags:
+                raise Fail(f'tag "{key}" ausente no span "{name}"')
+            if value is not None and value not in tags[key]:
+                raise Fail(f'tag "{key}" sem o valor {value!r} no span "{name}"')
 
 
 STEPS = {"ask": step_ask, "publish": step_publish, "delete": step_delete, "hr_patch": step_hr_patch,

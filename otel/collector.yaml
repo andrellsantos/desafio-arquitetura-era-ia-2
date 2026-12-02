@@ -2,10 +2,11 @@
 # A redação roda no Collector para valer em qualquer ambiente e para qualquer
 # versão da aplicação. CPF vira [CPF]. O número logo depois do rótulo
 # "salário"/"salary" (até 6 sinais entre os dois, "R$" opcional, com ou sem
-# centavos) vira [SALARIO]; valor separado do rótulo por uma palavra
-# ("salário de R$ ...") não é redigido. A troca para no fim do número, não no
-# fim da linha: em JSON a quebra de linha é o texto "\n" e o resto da mensagem
-# seria apagado.
+# centavos, milhar separado por ponto, espaço ou espaço não separável) vira
+# [SALARIO]; valor separado do rótulo por uma palavra ("salário de R$ ...")
+# não é redigido. A troca para no último dígito, não no fim da linha: em JSON a
+# quebra de linha é o texto "\n" e o resto da mensagem seria apagado. Um número
+# logo depois do salário, separado dele só por espaço, também é trocado.
 #
 # error_mode propagate: se uma instrução falhar, o lote é descartado em vez de
 # seguir para o Jaeger sem redação (perde-se o trace, não vaza o dado).
@@ -26,11 +27,11 @@ processors:
       - context: span
         statements:
           - 'replace_all_patterns(span.attributes, "value", "\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}", "[CPF]")'
-          - 'replace_all_patterns(span.attributes, "value", "(?i)(sal[aá]rio|salary)(\\W{1,6})(R\\$\\W{0,2})?\\d[\\d.,]*", "$${1}$${2}[SALARIO]")'
+          - 'replace_all_patterns(span.attributes, "value", "(?i)(sal[aá]rio|salary)(\\W{1,6})(R\\$\\W{0,2})?\\d(?:[\\d., \\x{a0}]*\\d)?","$${1}$${2}[SALARIO]")'
       - context: spanevent
         statements:
           - 'replace_all_patterns(spanevent.attributes, "value", "\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}", "[CPF]")'
-          - 'replace_all_patterns(spanevent.attributes, "value", "(?i)(sal[aá]rio|salary)(\\W{1,6})(R\\$\\W{0,2})?\\d[\\d.,]*", "$${1}$${2}[SALARIO]")'
+          - 'replace_all_patterns(spanevent.attributes, "value", "(?i)(sal[aá]rio|salary)(\\W{1,6})(R\\$\\W{0,2})?\\d(?:[\\d., \\x{a0}]*\\d)?","$${1}$${2}[SALARIO]")'
   batch: {}
 
 exporters:
