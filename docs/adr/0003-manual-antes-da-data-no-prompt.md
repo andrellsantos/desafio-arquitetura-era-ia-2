@@ -13,7 +13,7 @@ Fatos medidos na aplicação recebida (2026-12-02):
 - `system_prompt()` devolvia `Data e hora atual: <isoformat com microssegundos>` como primeira linha, antes do manual de atendimento (`app/assistant/prompt.py:66-68` na versão recebida).
 - O cache de prompt do provider é por prefixo (`provider-fake/README.md`): maior prefixo comum com chamadas ao mesmo modelo nos últimos 5 minutos, cobrado como cache só se tiver pelo menos 1.024 tokens, arredondado para baixo em blocos de 128.
 - Duas perguntas seguidas da Daniela: a segunda chamada `answer` tem 1.643 tokens de entrada e `cached_tokens: 0`, custo US$ 0,0045175 e 1.368 ms. O prefixo comum entre as duas chamadas era `<|system|>\nData e hora atual: 2026-12-02T07:24:0`, 48 caracteres = 12 tokens (as horas diferem no segundo).
-- O manual (`MANUAL`) tem 5.759 caracteres = 1.440 tokens (o provider conta caracteres / 4, para cima). Com ele primeiro, o prefixo estável `<|system|>\n` + `MANUAL` tem 5.770 caracteres = 1.442 tokens.
+- O manual (`MANUAL`) tem 5.759 caracteres = 1.440 tokens. O provider conta a entrada como caracteres / 4 arredondado para cima, mas o prefixo de cache como caracteres / 4 arredondado para baixo: com o manual primeiro, o prefixo estável `<|system|>\n` + `MANUAL` tem 5.770 caracteres, e 5.770 / 4 = 1.442,5, que arredondado para baixo dá 1.442 tokens.
 
 Restrição: a data e a hora continuam indo em toda chamada (o pedido do produto segue válido); só a posição pode mudar.
 
@@ -58,8 +58,8 @@ ask tok-daniela "Qual a operadora do plano de saúde?"
 ask tok-daniela "As férias coletivas são descontadas do saldo?"
 curl -s "localhost:8090/admin/calls?last=10" | python -c "import json,sys;print([c['cached_tokens'] for c in json.load(sys.stdin) if c['task']=='answer'][0])"
 # 1408
-grep -n "datetime.now" app/assistant/prompt.py
-# uma linha, dentro de system_prompt(), que põe a data depois do MANUAL
+grep -n 'return f"{MANUAL}' app/assistant/prompt.py
+# 69:    return f"{MANUAL}\n\nData e hora atual: {now}"
 ```
 
 Item da suíte que comprova a decisão: `inc04-prefixo-cacheado` (FAIL na baseline `v1-baseline` com `cached_tokens=0, esperado >= 1024`; PASS na `main`). Comando: `python evals/suite.py` (no Linux, `python3`), linha desse id. Como o gate roda esse item a cada push, uma mudança que volte a pôr antes do manual algo que varia a cada chamada reprova no CI.
