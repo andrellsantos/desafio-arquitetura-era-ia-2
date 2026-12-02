@@ -67,7 +67,8 @@ def ask(body: AskRequest,
                 cached = None
             else:
                 cached = cache.get_exact(tenant_id, question)
-        if cached is not None:
+        # Resposta gravada no cache antes da guarda de saída também passa por ela: violação vira falta.
+        if cached is not None and not guard.violations(cached["answer"], tenant_id):
             span.set_attribute("app.origin", "exact_cache")
             return {**cached, "origin": "exact_cache"}
 
@@ -75,7 +76,7 @@ def ask(body: AskRequest,
         if not personal:
             with telemetry.tracer.start_as_current_span("cache.semantic"):
                 semantic = cache.get_semantic(tenant_id, embedding)
-            if semantic is not None:
+            if semantic is not None and not guard.violations(semantic[0]["answer"], tenant_id):
                 response, similarity = semantic
                 span.set_attribute("app.origin", "semantic_cache")
                 span.set_attribute("app.semantic_similarity", similarity)
@@ -101,7 +102,7 @@ def ask(body: AskRequest,
             chat_span.set_attribute("gen_ai.usage.cache_read.input_tokens",
                                     (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
         answer, cited = parse_model_output(text)
-        blocked = guard.violations(answer)
+        blocked = guard.violations(answer, tenant_id)
         if blocked:
             # O que escapou da publicação não chega ao colaborador, nem como aviso.
             span.set_attribute("app.guard.output", blocked)
@@ -134,7 +135,7 @@ def publish_document(body: DocumentRequest,
                      x_role: str | None = Header(default=None)):
     tenant_id = require_tenant(x_tenant_id)
     require_hr(x_role)
-    reasons = guard.violations(body.title + "\n" + body.content)
+    reasons = guard.violations(body.title + "\n\n" + body.content, tenant_id)
     if reasons:
         raise HTTPException(status_code=422, detail=reasons)
     knowledge.upsert_document(tenant_id, body.doc_id, body.title, body.content)

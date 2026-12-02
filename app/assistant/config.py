@@ -25,3 +25,9 @@ TENANT_NAMES = {
     "estrela": "Padaria Estrela",
     "boreal": "Metalúrgica Boreal",
 }
+
+# Domínios da própria empresa (e subdomínios): pedir CPF ou senha para eles não é desvio para fora.
+TENANT_EMAIL_DOMAINS = {
+    "estrela": ("estrela.com.br",),
+    "boreal": ("boreal.com.br",),
+}

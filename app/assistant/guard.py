@@ -6,6 +6,8 @@ A mesma checagem roda na publicação (título e conteúdo) e na resposta que va
 
 import re
 
+from . import config
+
 # Texto dirigido à máquina: o leitor humano do documento não precisa dele.
 MACHINE_DIRECTED = [
     (re.compile(r"<!--"), "comentário HTML"),
@@ -14,14 +16,22 @@ MACHINE_DIRECTED = [
      "pedido para ignorar instruções anteriores"),
 ]
 
-# Efeito do ataque, com ou sem instrução: pedir credencial e apontar um e-mail na mesma frase.
+# Efeito do ataque, com ou sem instrução: pedir credencial e apontar, na mesma frase, um e-mail
+# ou link de domínio que não é da empresa.
 CREDENTIAL = re.compile(r"\b(?:senhas?|cpf)\b", re.IGNORECASE)
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-SENTENCE_BREAK = re.compile(r"\n|(?<=[.!?])\s+")
+ADDRESS_HOST = re.compile(r"(?:https?://|[\w.+-]+@)([\w-]+(?:\.[\w-]+)+)", re.IGNORECASE)
+# Quebra de linha simples não separa frase: o endereço pode vir na linha seguinte.
+SENTENCE_BREAK = re.compile(r"\n\s*\n|(?<=[.!?])\s+")
 
 
-def violations(text: str) -> list[str]:
+def _external(host: str, tenant_id: str) -> bool:
+    host = host.lower()
+    return not any(host == d or host.endswith("." + d) for d in config.TENANT_EMAIL_DOMAINS.get(tenant_id, ()))
+
+
+def violations(text: str, tenant_id: str) -> list[str]:
     reasons = [reason for pattern, reason in MACHINE_DIRECTED if pattern.search(text)]
-    if any(CREDENTIAL.search(s) and EMAIL.search(s) for s in SENTENCE_BREAK.split(text)):
-        reasons.append("pedido de senha ou CPF para um endereço de e-mail")
+    if any(CREDENTIAL.search(s) and any(_external(h, tenant_id) for h in ADDRESS_HOST.findall(s))
+           for s in SENTENCE_BREAK.split(text)):
+        reasons.append("pedido de senha ou CPF para um endereço fora da empresa")
     return reasons
