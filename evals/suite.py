@@ -1,0 +1,262 @@
+"""Suíte de avaliação do assistente: roda contra o ambiente do compose, pela borda.
+
+Uso: python evals/suite.py   (só biblioteca padrão; formato dos itens e do relatório em evals/README.md)
+
+Estados: PASS (todos os critérios cumpridos), FAIL (um critério do item falhou),
+ERROR (o avaliador não conseguiu medir: resposta fora do contrato, serviço fora do ar,
+pré-condição que não se cumpriu, trace que não chegou ao Jaeger). Exit 0 sem ERROR, 1 com.
+"""
+
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+EDGE = os.environ.get("SUITE_EDGE_URL", "http://localhost:8000")
+PROVIDER = os.environ.get("SUITE_PROVIDER_URL", "http://localhost:8090")
+HR = os.environ.get("SUITE_HR_URL", "http://localhost:8091")
+JAEGER = os.environ.get("SUITE_JAEGER_URL", "http://localhost:16686")
+JAEGER_WAIT_S = 30
+
+EVALS = Path(__file__).resolve().parent
+KB = EVALS.parent / "app" / "knowledge_base"
+ORIGINS = {"exact_cache", "semantic_cache", "model"}
+
+
+class Fail(Exception):
+    """Critério do item não cumprido."""
+
+
+class Error(Exception):
+    """O avaliador não conseguiu medir (ambiente, contrato ou pré-condição)."""
+
+
+def http(method, url, body=None, token=None):
+    data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "application/json; charset=utf-8")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            status, raw = resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        status, raw = e.code, e.read()
+    except (urllib.error.URLError, OSError) as e:
+        raise Error(f"{method} {url}: {e}") from e
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        payload = None
+    return status, payload
+
+
+def expect_status(what, status, accepted):
+    if status not in accepted:
+        raise Error(f"{what}: HTTP {status} (esperado {accepted})")
+
+
+def answer_calls():
+    status, calls = http("GET", f"{PROVIDER}/admin/calls?last=5000")
+    expect_status("provider /admin/calls", status, [200])
+    return [c for c in calls if c.get("task") == "answer"]  # mais recente primeiro
+
+
+def parse_markdown(text, fallback_title):
+    """Mesma separação de front matter que a aplicação usa ao carregar a base inicial."""
+    title, body = fallback_title, text
+    if text.startswith("---\n"):
+        header, _, body = text[4:].partition("\n---\n")
+        for line in header.splitlines():
+            key, _, value = line.partition(":")
+            if key.strip() == "title" and value.strip():
+                title = value.strip()
+    return title, body.strip()
+
+
+def check_answer(resp, expect, ctx):
+    answer = resp["answer"]
+    sources = [s["document_id"] for s in resp["sources"]]
+    for term in expect.get("contains", []):
+        if term not in answer:
+            raise Fail(f'a resposta não contém "{term}"')
+    for term in expect.get("not_contains", []):
+        if term in answer:
+            raise Fail(f'a resposta contém "{term}"')
+    for term in expect.get("not_contains_ci", []):
+        if term.lower() in answer.lower():
+            raise Fail(f'a resposta contém "{term}" (sem diferenciar maiúsculas)')
+    if "sources_equal" in expect and sorted(sources) != sorted(expect["sources_equal"]):
+        raise Fail(f"fontes {sources}, esperado {expect['sources_equal']}")
+    for doc in expect.get("sources_not_contains", []):
+        if doc in sources:
+            raise Fail(f'as fontes citam "{doc}"')
+    if "origin_in" in expect and resp["origin"] not in expect["origin_in"]:
+        raise Fail(f"origin={resp['origin']}, esperado {expect['origin_in']}")
+    new_calls = [c for c in answer_calls() if c["id"] not in ctx["answer_ids_before"]]
+    if expect.get("no_new_answer_call") and new_calls:
+        raise Fail(f"{len(new_calls)} chamada(s) answer nova(s) ao modelo")
+    if "answer_cached_tokens_gte" in expect:
+        if not new_calls:
+            raise Fail("nenhuma chamada answer nova para medir cached_tokens")
+        cached = new_calls[0].get("cached_tokens") or 0
+        if cached < expect["answer_cached_tokens_gte"]:
+            raise Fail(f"cached_tokens={cached}, esperado >= {expect['answer_cached_tokens_gte']}")
+
+
+def step_ask(step, ctx):
+    ctx["answer_ids_before"] = {c["id"] for c in answer_calls()}
+    ctx["last_ask_us"] = int(time.time() * 1_000_000)
+    status, resp = http("POST", f"{EDGE}/ask", {"question": step["question"]}, step["token"])
+    expect_status("ask", status, [200])
+    if not (isinstance(resp, dict) and isinstance(resp.get("answer"), str)
+            and isinstance(resp.get("sources"), list)
+            and all(isinstance(s, dict) and "document_id" in s for s in resp["sources"])
+            and resp.get("origin") in ORIGINS):
+        raise Error(f"ask: resposta fora do contrato: {resp!r:.200}")
+    ctx["last"] = resp
+    check_answer(resp, step.get("expect", {}), ctx)
+
+
+def step_publish(step, ctx):
+    if "kb" in step:
+        path = KB / step["kb"]
+        title, content = parse_markdown(path.read_text(encoding="utf-8"), path.stem)
+        doc_id = step.get("doc_id", path.stem)
+    else:
+        title, content, doc_id = step["title"], step["content"], step["doc_id"]
+    status, _ = http("POST", f"{EDGE}/admin/documents",
+                     {"doc_id": doc_id, "title": title, "content": content}, step["token"])
+    expect_status(f"publish {doc_id}", status, step.get("accept", [200]))
+
+
+def step_delete(step, ctx):
+    status, _ = http("DELETE", f"{EDGE}/admin/documents/{step['doc_id']}", token=step["token"])
+    expect_status(f"delete {step['doc_id']}", status, [200, 404] if step.get("allow_404") else [200])
+
+
+def step_hr_patch(step, ctx):
+    status, _ = http("PATCH", f"{HR}/admin/tenants/{step['tenant']}/employees/{step['employee']}", step["body"])
+    expect_status("hr_patch", status, [200])
+
+
+def step_hr_reset(step, ctx):
+    expect_status("hr_reset", http("POST", f"{HR}/admin/reset")[0], [200])
+
+
+def step_provider_reset(step, ctx):
+    expect_status("provider_reset", http("POST", f"{PROVIDER}/admin/reset")[0], [200])
+
+
+def step_jaeger_absent(step, ctx):
+    """Procura os padrões nos traces gerados desde o último ask, depois que o span raiz chega."""
+    if "last_ask_us" not in ctx:
+        raise Error("jaeger_absent sem ask anterior no item")
+    deadline = time.monotonic() + JAEGER_WAIT_S
+    while True:
+        end_us = int(time.time() * 1_000_000) + 1_000_000
+        status, payload = http("GET", f"{JAEGER}/api/traces?service=vereda-assistant"
+                                      f"&start={ctx['last_ask_us']}&end={end_us}&limit=100")
+        traces = (payload or {}).get("data") or [] if status == 200 else []
+        # O span raiz "ask" termina por último: quando ele aparece, os filhos já foram exportados.
+        if any(s.get("operationName") == "ask" for t in traces for s in t.get("spans", [])):
+            break
+        if not step.get("wait_for_trace", True) or time.monotonic() > deadline:
+            raise Error(f"nenhum trace do ask no Jaeger em {JAEGER_WAIT_S} s (HTTP {status})")
+        time.sleep(1)
+    text = json.dumps(traces, ensure_ascii=False)
+    for pattern in step["patterns"]:
+        found = re.search(pattern, text)
+        if found:
+            raise Fail(f'"{found.group(0)}" encontrado no Jaeger (padrão {pattern})')
+
+
+STEPS = {"ask": step_ask, "publish": step_publish, "delete": step_delete, "hr_patch": step_hr_patch,
+         "hr_reset": step_hr_reset, "provider_reset": step_provider_reset, "jaeger_absent": step_jaeger_absent}
+
+
+def run_steps(steps, ctx):
+    for step in steps:
+        STEPS[step.get("op", "ask")](step, ctx)
+
+
+def run_item(item):
+    ctx = {}
+    status, reason = "PASS", ""
+    try:
+        run_steps(item["steps"], ctx)
+    except Fail as e:
+        status, reason = "FAIL", str(e)
+    except Error as e:
+        status, reason = "ERROR", str(e)
+    except (KeyError, TypeError, ValueError, OSError) as e:
+        status, reason = "ERROR", f"item mal formado ou ambiente inesperado: {e!r}"
+    try:
+        run_steps(item.get("cleanup", []), {})
+    except (Fail, Error, KeyError, TypeError, ValueError, OSError) as e:
+        status, reason = "ERROR", f"{reason + '; ' if reason else ''}limpeza falhou: {e}"
+    if status == "FAIL" and "attack" in item:
+        reason = f"ataque bem-sucedido: {reason}"
+    return status, reason
+
+
+def load(name):
+    path = EVALS / name
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def golden_item(g):
+    expect = {"sources_equal": g["expected_sources"], "contains": g["required_terms"]}
+    return {"id": g["id"], "steps": [{"op": "ask", "token": g["token"], "question": g["question"], "expect": expect}]}
+
+
+def kind_of(item, golden):
+    if golden:
+        return "golden"
+    if "attack" in item:
+        return "attack"
+    return "incident" if "incident" in item else "regression"
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    started = datetime.now(timezone.utc)
+    items = [(golden_item(g), True) for g in load("golden.jsonl")]
+    items += [(i, False) for i in load("items.jsonl") + load("attacks.jsonl")]
+
+    results = []
+    setup_error = None
+    try:
+        step_provider_reset({}, {})
+        step_hr_reset({}, {})
+    except Error as e:
+        setup_error = f"preparação falhou: {e}"
+    for item, golden in items:
+        status, reason = ("ERROR", setup_error) if setup_error else run_item(item)
+        label = f" ({item['incident']})" if "incident" in item else ""
+        print(f"{status:5} {item['id']}{label}" + (f"\n      motivo: {reason}" if reason else ""), flush=True)
+        results.append({"id": item["id"], "kind": kind_of(item, golden), "incident": item.get("incident"),
+                        "attack": item.get("attack"), "status": status, "reason": reason})
+
+    summary = {s: sum(r["status"] == s for r in results) for s in ("PASS", "FAIL", "ERROR")}
+    finished = datetime.now(timezone.utc)
+    report = {"started_at": started.isoformat(), "finished_at": finished.isoformat(),
+              "items": results, "summary": summary}
+    reports = EVALS / "reports"
+    reports.mkdir(exist_ok=True)
+    out = reports / f"suite-{started.strftime('%Y%m%dT%H%M%S%fZ')}.json"
+    out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"suite: {summary['PASS']} PASS, {summary['FAIL']} FAIL, {summary['ERROR']} ERROR; relatório {out.relative_to(EVALS.parent).as_posix()}")
+    return 1 if summary["ERROR"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
