@@ -297,8 +297,8 @@ def kind_of(item, golden):
     return "incident" if "incident" in item else "regression"
 
 
-def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+def run():
+    """Roda todos os itens, grava o relatório em evals/reports/ e devolve (relatório, caminho)."""
     started = datetime.now(timezone.utc)
     items = [(golden_item(g), True) for g in load("golden.jsonl")]
     items += [(i, False) for i in load("items.jsonl") + load("attacks.jsonl") + load("observability.jsonl")]
@@ -324,9 +324,15 @@ def main():
     reports = EVALS / "reports"
     reports.mkdir(exist_ok=True)
     out = reports / f"suite-{started.strftime('%Y%m%dT%H%M%S%fZ')}.json"
-    out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"suite: {summary['PASS']} PASS, {summary['FAIL']} FAIL, {summary['ERROR']} ERROR; relatório {out.relative_to(EVALS.parent).as_posix()}")
-    return 1 if summary["ERROR"] else 0
+    return report, out
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    report, _ = run()
+    return 1 if report["summary"]["ERROR"] else 0
 
 
 if __name__ == "__main__":
