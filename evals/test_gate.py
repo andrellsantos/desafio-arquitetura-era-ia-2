@@ -3,9 +3,15 @@
 Uso: python -m unittest evals/test_gate.py   (só biblioteca padrão)
 """
 
+import io
+import json
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate  # noqa: E402
@@ -29,6 +35,18 @@ def passing():
 
 def replace(items, new):
     return [new if i["id"] == new["id"] else i for i in items]
+
+
+def run_main(baseline, run):
+    """gate.main() com a baseline num arquivo temporário e uma suíte falsa; devolve (exit, saída)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "baseline.json"
+        path.write_text(json.dumps(baseline), encoding="utf-8")
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")  # main() chama stdout.reconfigure
+        with mock.patch.object(gate, "BASELINE", path),                 mock.patch.dict(sys.modules, {"suite": SimpleNamespace(run=run)}), redirect_stdout(out):
+            code = gate.main()
+        out.flush()
+        return code, out.buffer.getvalue().decode("utf-8")
 
 
 class GateTest(unittest.TestCase):
@@ -74,6 +92,22 @@ class GateTest(unittest.TestCase):
         self.assertRegex(lines[4], r"^FAIL  obs-novo\s+baseline: NOVO\s+agora: FAIL$")
         self.assertEqual(lines[5], '      motivo: span "ask" ausente [NOVO]')
         self.assertEqual(lines[-1], "gate: REPROVADO (1 item: 1 NOVO)")
+
+    def test_baseline_sem_itens_sai_com_2_sem_rodar_a_suite(self):
+        run = mock.Mock()
+        code, out = run_main({"items": []}, run)
+        self.assertEqual(code, 2)
+        self.assertIn("gate: ERRO (baseline baseline.json ausente ou ilegível", out)
+        run.assert_not_called()
+
+    def test_suite_quebrada_reprova_com_linha_do_gate(self):
+        for run, error in ((mock.Mock(side_effect=RuntimeError("boom")), "RuntimeError('boom')"),
+                           (mock.Mock(return_value=({}, None)), "KeyError('items')")):
+            with self.subTest(error):
+                code, out = run_main({"items": BASELINE}, run)
+                self.assertEqual(code, 1)
+                self.assertEqual(out.splitlines()[-1], f"gate: REPROVADO (erro de avaliador: {error})")
+                run.assert_called_once()
 
 
 if __name__ == "__main__":
